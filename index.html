@@ -1,0 +1,285 @@
+
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>MSC GeoMet — Variables (GDPS, RDPS, HRDPS)</title>
+  <style>
+    body { font-family: system-ui, -apple-system, Segoe UI, Roboto, Helvetica, Arial, "Noto Sans", "Liberation Sans", sans-serif; line-height: 1.45; margin: 24px; }
+    h1, h2 { margin: 0.4em 0; }
+    .meta { color: #555; font-size: 0.95em; }
+    .controls { display:flex; gap:12px; flex-wrap:wrap; margin: 10px 0 16px; }
+    input[type="text"]{ flex:1; min-width:260px; padding:8px; border:1px solid #ccc; border-radius:6px; }
+    button { padding:8px 12px; border-radius:6px; border:1px solid #888; background:#f6f6f6; cursor:pointer; }
+    button:hover { background:#eee; }
+    .status { margin: 8px 0 16px; padding:10px; background:#f5faff; border:1px solid #c7e0ff; border-radius:6px; }
+    details { margin: 6px 0 10px; }
+    table { width: 100%; border-collapse: collapse; margin: 8px 0 24px; }
+    th, td { border: 1px solid #ddd; padding: 6px 8px; vertical-align: top; }
+    th { background: #fafafa; text-align: left; }
+    .small { font-size: 0.9em; color: #555; }
+    .legend a { display:inline-block; margin-right:8px; }
+    .footer { margin-top: 28px; font-size: 0.9em; color: #555; }
+    code.url { word-break: break-all; }
+    .count { font-weight: 600; }
+  </style>
+</head>
+<body>
+  <h1>MSC GeoMet — Human‑Readable Variable Lists</h1>
+  <p class="meta">Models: <strong>GDPS</strong>, <strong>RDPS</strong>, <strong>HRDPS</strong> • Source: WMS <code>GetCapabilities</code> (English)</p>
+
+  <div class="controls">
+    <input id="search" type="text" placeholder="Filter by text (e.g., TT, wind, precipitation)…" />
+    <button id="refresh">Refresh from GeoMet</button>
+    <button id="downloadCsv">Download CSV</button>
+  </div>
+  
+  <div class="status" id="status">Loading live layer catalog from GeoMet…</div>
+
+  <details>
+    <summary><strong>What is this?</strong></summary>
+    <p>This page fetches the MSC GeoMet <code>WMS GetCapabilities</code> document and translates layer metadata into a concise table for the GDPS, RDPS and HRDPS models. It lists each layer’s technical name, human‑readable title, available styles & legends, and any time/reference time dimensions.</p>
+    <ul>
+      <li>Source URL: <code class="url" id="srcUrl"></code></li>
+      <li>Documentation: WMS Technical doc (MSC GeoMet) — <a href="https://eccc-msc.github.io/open-data/msc-geomet/wms_en/" target="_blank" rel="noopener">link</a></li>
+      <li>Model pages: GDPS — <a href="https://eccc-msc.github.io/open-data/msc-data/nwp_gdps/readme_gdps-geomet_en/" target="_blank" rel="noopener">link</a>, RDPS — <a href="https://eccc-msc.github.io/open-data/msc-data/nwp_rdps/readme_rdps_en/" target="_blank" rel="noopener">link</a>, HRDPS — <a href="https://eccc-msc.github.io/open-data/msc-data/nwp_hrdps/readme_hrdps_en/" target="_blank" rel="noopener">link</a></li>
+    </ul>
+  </details>
+
+  <h2>GDPS <span class="count" id="count-gdps"></span></h2>
+  <table id="tbl-gdps">
+    <thead>
+      <tr>
+        <th>Layer Name</th>
+        <th>Title</th>
+        <th>Styles &amp; Legends</th>
+        <th>Dimensions</th>
+      </tr>
+    </thead>
+    <tbody></tbody>
+  </table>
+
+  <h2>RDPS <span class="count" id="count-rdps"></span></h2>
+  <table id="tbl-rdps">
+    <thead>
+      <tr>
+        <th>Layer Name</th>
+        <th>Title</th>
+        <th>Styles &amp; Legends</th>
+        <th>Dimensions</th>
+      </tr>
+    </thead>
+    <tbody></tbody>
+  </table>
+
+  <h2>HRDPS <span class="count" id="count-hrdps"></span></h2>
+  <table id="tbl-hrdps">
+    <thead>
+      <tr>
+        <th>Layer Name</th>
+        <th>Title</th>
+        <th>Styles &amp; Legends</th>
+        <th>Dimensions</th>
+      </tr>
+    </thead>
+    <tbody></tbody>
+  </table>
+
+  <div class="footer">
+    <p>Tip: Click <strong>Refresh</strong> to re‑query GeoMet for the latest catalog. Use the filter box to narrow down (e.g., <em>TT</em> for air temperature, <em>UU</em>/<em>VV</em> for wind components, <em>PR</em> for precipitation). CSV includes all three models.</p>
+  </div>
+
+<script>
+(function(){
+  const CAPABILITIES_URL = 'https://geo.weather.gc.ca/geomet?service=WMS&version=1.3.0&request=GetCapabilities&LANG=en';
+  const srcUrlEl = document.getElementById('srcUrl');
+  srcUrlEl.textContent = CAPABILITIES_URL;
+  
+  const statusEl = document.getElementById('status');
+  const searchEl = document.getElementById('search');
+  const btnRefresh = document.getElementById('refresh');
+  const btnCsv = document.getElementById('downloadCsv');
+  
+  const tbls = {
+    GDPS: document.querySelector('#tbl-gdps tbody'),
+    RDPS: document.querySelector('#tbl-rdps tbody'),
+    HRDPS: document.querySelector('#tbl-hrdps tbody')
+  };
+  const counts = {
+    GDPS: document.getElementById('count-gdps'),
+    RDPS: document.getElementById('count-rdps'),
+    HRDPS: document.getElementById('count-hrdps')
+  };
+  
+  let rowsAll = []; // for CSV
+
+  function escapeCsv(val){
+    const s = String(val ?? '');
+    return /[",\n]/.test(s) ? '"' + s.replace(/"/g,'""') + '"' : s;
+  }
+
+  function clearTables(){
+    Object.values(tbls).forEach(t => t.innerHTML='');
+    Object.values(counts).forEach(c => c.textContent='');
+    rowsAll = [];
+  }
+
+  function renderRows(grouped){
+    clearTables();
+    ['GDPS','RDPS','HRDPS'].forEach(model => {
+      const rows = (grouped[model] || []).sort((a,b)=>a.name.localeCompare(b.name));
+      counts[model].textContent = `(${rows.length} layers)`;
+      const frag = document.createDocumentFragment();
+      rows.forEach(r => {
+        const tr = document.createElement('tr');
+        const tdName = document.createElement('td');
+        tdName.innerHTML = `<code>${r.name}</code>`;
+        const tdTitle = document.createElement('td');
+        tdTitle.textContent = r.title || '';
+        const tdStyles = document.createElement('td');
+        
+        if (r.styles.length === 0) {
+          tdStyles.textContent = '—';
+        } else {
+          const list = document.createElement('ul');
+          list.style.margin = '0';
+          list.style.paddingLeft = '18px';
+          r.styles.forEach(st => {
+            const li = document.createElement('li');
+            const styleName = document.createElement('span');
+            styleName.textContent = st.name || '(default)';
+            li.appendChild(styleName);
+            if (st.legend){
+              const a = document.createElement('a');
+              a.href = st.legend;
+              a.target = '_blank'; a.rel = 'noopener';
+              a.textContent = 'legend';
+              a.className = 'legend';
+              a.style.marginLeft = '8px';
+              li.appendChild(a);
+            }
+            list.appendChild(li);
+          });
+          tdStyles.appendChild(list);
+        }
+        
+        const tdDims = document.createElement('td');
+        if (r.dimensions.length === 0){
+          tdDims.textContent = '—';
+        } else {
+          const list = document.createElement('ul');
+          list.style.margin = '0';
+          list.style.paddingLeft = '18px';
+          r.dimensions.forEach(d => {
+            const li = document.createElement('li');
+            const name = d.name;
+            const def = d.default ? ` (default: ${d.default})` : '';
+            const nearest = d.nearestValue ? `, nearestValue=${d.nearestValue}` : '';
+            const mv = d.multipleValues ? `, multipleValues=${d.multipleValues}` : '';
+            const val = d.value ? `\n<span class="small">${d.value}</span>` : '';
+            li.innerHTML = `<strong>${name}</strong>${def}${nearest}${mv}${val}`;
+            list.appendChild(li);
+          });
+          tdDims.appendChild(list);
+        }
+        
+        tr.appendChild(tdName);
+        tr.appendChild(tdTitle);
+        tr.appendChild(tdStyles);
+        tr.appendChild(tdDims);
+        frag.appendChild(tr);
+        
+        // add to CSV collector
+        rowsAll.push({
+          model,
+          name: r.name,
+          title: r.title || '',
+          styles: r.styles.map(s=>s.name).join('|'),
+          legends: r.styles.map(s=>s.legend || '').filter(Boolean).join('|'),
+          dimensions: r.dimensions.map(d => `${d.name}:${d.value || ''}`).join('|')
+        });
+      });
+      tbls[model].appendChild(frag);
+    });
+  }
+
+  function applyFilter(grouped){
+    const q = (searchEl.value || '').trim().toLowerCase();
+    if (!q) return grouped;
+    const out = { GDPS: [], RDPS: [], HRDPS: [] };
+    ['GDPS','RDPS','HRDPS'].forEach(model => {
+      (grouped[model]||[]).forEach(r => {
+        const hay = [r.name, r.title, r.styles.map(s=>s.name).join(' '), r.dimensions.map(d=>d.name).join(' ')].join(' ').toLowerCase();
+        if (hay.includes(q)) out[model].push(r);
+      });
+    });
+    return out;
+  }
+
+  async function fetchAndRender(){
+    clearTables();
+    statusEl.textContent = 'Fetching capabilities…';
+    try {
+      const res = await fetch(CAPABILITIES_URL);
+      if (!res.ok) throw new Error('HTTP ' + res.status);
+      const xmlText = await res.text();
+      const dom = new DOMParser().parseFromString(xmlText, 'application/xml');
+      const layers = Array.from(dom.querySelectorAll('Layer')).filter(L => L.querySelector('Name'));
+      const grouped = { GDPS: [], RDPS: [], HRDPS: [] };
+      layers.forEach(L => {
+        const name = L.querySelector('Name')?.textContent || '';
+        const title = L.querySelector('Title')?.textContent || '';
+        const model = name.startsWith('GDPS.') ? 'GDPS' : name.startsWith('RDPS.') ? 'RDPS' : name.startsWith('HRDPS.') ? 'HRDPS' : '';
+        if (!model) return;
+        const styles = Array.from(L.querySelectorAll('Style')).map(S => {
+          const stName = S.querySelector('Name')?.textContent || '';
+          const legendHref = S.querySelector('LegendURL OnlineResource')?.getAttribute('xlink:href') || S.querySelector('LegendURL OnlineResource')?.getAttribute('href') || '';
+          return { name: stName, legend: legendHref };
+        });
+        const dimensions = Array.from(L.querySelectorAll('Dimension')).map(D => ({
+          name: D.getAttribute('name') || '',
+          default: D.getAttribute('default') || '',
+          nearestValue: D.getAttribute('nearestValue') || '',
+          multipleValues: D.getAttribute('multipleValues') || '',
+          value: D.textContent || ''
+        }));
+        grouped[model].push({ name, title, styles, dimensions });
+      });
+      const filtered = applyFilter(grouped);
+      renderRows(filtered);
+      statusEl.textContent = 'Done. ' + (grouped.GDPS.length + grouped.RDPS.length + grouped.HRDPS.length) + ' layers loaded.';
+    } catch (err){
+      console.error(err);
+      statusEl.textContent = 'Error fetching capabilities: ' + err.message + '\nIf you opened this file directly from disk, try serving it via a local web server (some browsers restrict cross‑origin requests from file:// origins).';
+    }
+  }
+
+  searchEl.addEventListener('input', () => {
+    // re-filter current rows without refetching
+    const tables = document.querySelectorAll('table tbody');
+    if (tables.length === 0) return; // not yet rendered
+    // Quick approach: refetch then apply filter for consistency
+    fetchAndRender();
+  });
+  btnRefresh.addEventListener('click', fetchAndRender);
+  btnCsv.addEventListener('click', () => {
+    const header = ['model','layer_name','title','styles','legend_urls','dimensions'];
+    const rows = rowsAll.map(r => header.map(h => escapeCsv(r[h.replace('layer_name','name')])));
+    const csv = [header.map(escapeCsv).join(','), ...rows.map(r => r.join(','))].join('\n');
+    const blob = new Blob([csv], {type: 'text/csv'});
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = 'geomet_variables_gdps_rdps_hrdps.csv';
+    a.click();
+    URL.revokeObjectURL(url);
+  });
+
+  // initial load
+  fetchAndRender();
+})();
+</script>
+
+</body>
+</html>
